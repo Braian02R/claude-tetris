@@ -73,6 +73,24 @@ body {
   letter-spacing: 1px;
 }
 
+.theme-select {
+  background: #1a1a25;
+  color: #7aa2f7;
+  border: 1px solid #2a2a3a;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+}
+
+.theme-select:focus {
+  outline: none;
+  border-color: #7aa2f7;
+}
+
 #next-canvas {
   display: block;
   border: 1px solid #2a2a3a;

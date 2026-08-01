@@ -4,16 +4,80 @@ const COLS = 10;
 const ROWS = 20;
 const BLOCK = 30;
 
-const COLORS = [
-  null,
-  '#4dd0e1', // I - cyan
-  '#ffd54f', // O - yellow
-  '#ba68c8', // T - purple
-  '#81c784', // S - green
-  '#e57373', // Z - red
-  '#90caf9', // J - pale blue
-  '#ffb74d', // L - orange
-];
+const THEME_STORAGE_KEY = 'tetris-theme';
+
+const THEMES = {
+  retro: {
+    label: 'Retro',
+    mode: 'flat',
+    colors: [
+      null,
+      '#4dd0e1', // I - cyan
+      '#ffd54f', // O - yellow
+      '#ba68c8', // T - purple
+      '#81c784', // S - green
+      '#e57373', // Z - red
+      '#90caf9', // J - pale blue
+      '#ffb74d', // L - orange
+    ],
+    boardBg: '#1a1a25',
+    gridColor: '#22222e',
+    pageBg: '#0f0f17',
+  },
+  neon: {
+    label: 'Neon',
+    mode: 'glow',
+    colors: [
+      null,
+      '#00fff7', // I
+      '#faff00', // O
+      '#ff2df7', // T
+      '#39ff14', // S
+      '#ff2d55', // Z
+      '#2196ff', // J
+      '#ff8c00', // L
+    ],
+    boardBg: '#050505',
+    gridColor: '#0d0d12',
+    pageBg: '#000000',
+  },
+  pastel: {
+    label: 'Pastel',
+    mode: 'rounded',
+    colors: [
+      null,
+      '#a8dadc', // I
+      '#ffe8a3', // O
+      '#d8bfd8', // T
+      '#bfe3c0', // S
+      '#f4b6b6', // Z
+      '#bcd8f0', // J
+      '#f7cfa0', // L
+    ],
+    boardBg: '#f6f1ea',
+    gridColor: '#e5ddd0',
+    pageBg: '#efe7dd',
+  },
+  pixel: {
+    label: 'Pixel Art',
+    mode: 'pixel',
+    colors: [
+      null,
+      '#4dd0e1', // I - cyan
+      '#ffd54f', // O - yellow
+      '#ba68c8', // T - purple
+      '#81c784', // S - green
+      '#e57373', // Z - red
+      '#90caf9', // J - pale blue
+      '#ffb74d', // L - orange
+    ],
+    boardBg: '#1a1a25',
+    gridColor: '#22222e',
+    pageBg: '#0f0f17',
+  },
+};
+
+let currentTheme = 'retro';
 
 const PIECES = [
   null,
@@ -39,8 +103,31 @@ const overlay = document.getElementById('overlay');
 const overlayTitle = document.getElementById('overlay-title');
 const overlayScore = document.getElementById('overlay-score');
 const restartBtn = document.getElementById('restart-btn');
+const themeSelect = document.getElementById('theme-select');
 
 let board, current, next, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
+
+function loadTheme() {
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored && THEMES[stored]) return stored;
+  } catch (e) {
+    // localStorage unavailable (e.g. privacy mode) — fall back to default
+  }
+  return 'retro';
+}
+
+function applyTheme(themeId) {
+  currentTheme = THEMES[themeId] ? themeId : 'retro';
+  const theme = THEMES[currentTheme];
+  document.body.style.background = theme.pageBg;
+  if (themeSelect) themeSelect.value = currentTheme;
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, currentTheme);
+  } catch (e) {
+    // ignore persistence failures
+  }
+}
 
 function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
@@ -156,20 +243,80 @@ function updateHUD() {
   levelEl.textContent = level;
 }
 
+function pathRoundedRect(context, x, y, w, h, r) {
+  context.beginPath();
+  if (typeof context.roundRect === 'function') {
+    context.roundRect(x, y, w, h, r);
+  } else {
+    const rr = Math.min(r, w / 2, h / 2);
+    context.moveTo(x + rr, y);
+    context.arcTo(x + w, y, x + w, y + h, rr);
+    context.arcTo(x + w, y + h, x, y + h, rr);
+    context.arcTo(x, y + h, x, y, rr);
+    context.arcTo(x, y, x + w, y, rr);
+    context.closePath();
+  }
+}
+
+function drawPixelTexture(context, x, y, w, h) {
+  const cell = Math.max(2, Math.floor(Math.min(w, h) / 6));
+  context.save();
+  for (let yy = 0; yy < h; yy += cell) {
+    for (let xx = 0; xx < w; xx += cell) {
+      const dark = (Math.floor(xx / cell) + Math.floor(yy / cell)) % 2 === 0;
+      context.fillStyle = dark ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.18)';
+      context.fillRect(x + xx, y + yy, cell, cell);
+    }
+  }
+  context.restore();
+}
+
 function drawBlock(context, x, y, colorIndex, size, alpha) {
   if (!colorIndex) return;
-  const color = COLORS[colorIndex];
+  const theme = THEMES[currentTheme];
+  const color = theme.colors[colorIndex];
+  const px = x * size + 1;
+  const py = y * size + 1;
+  const w = size - 2;
+  const h = size - 2;
+
   context.globalAlpha = alpha ?? 1;
   context.fillStyle = color;
-  context.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
-  // highlight
-  context.fillStyle = 'rgba(255,255,255,0.12)';
-  context.fillRect(x * size + 1, y * size + 1, size - 2, 4);
+
+  switch (theme.mode) {
+    case 'glow':
+      context.shadowBlur = 15;
+      context.shadowColor = color;
+      context.fillRect(px, py, w, h);
+      context.shadowBlur = 0;
+      context.fillStyle = 'rgba(255,255,255,0.18)';
+      context.fillRect(px, py, w, 3);
+      break;
+    case 'rounded':
+      pathRoundedRect(context, px, py, w, h, 6);
+      context.fill();
+      context.fillStyle = 'rgba(255,255,255,0.25)';
+      pathRoundedRect(context, px, py, w, Math.max(3, h * 0.3), 6);
+      context.fill();
+      break;
+    case 'pixel':
+      context.fillRect(px, py, w, h);
+      drawPixelTexture(context, px, py, w, h);
+      context.fillStyle = 'rgba(255,255,255,0.12)';
+      context.fillRect(px, py, w, 4);
+      break;
+    default: // flat
+      context.fillRect(px, py, w, h);
+      context.fillStyle = 'rgba(255,255,255,0.12)';
+      context.fillRect(px, py, w, 4);
+  }
+
   context.globalAlpha = 1;
 }
 
 function drawGrid() {
-  ctx.strokeStyle = '#22222e';
+  const theme = THEMES[currentTheme];
+  ctx.strokeStyle = theme.gridColor;
   ctx.lineWidth = 0.5;
   for (let c = 1; c < COLS; c++) {
     ctx.beginPath();
@@ -186,7 +333,10 @@ function drawGrid() {
 }
 
 function draw() {
+  const theme = THEMES[currentTheme];
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = theme.boardBg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
   drawGrid();
 
   // board
@@ -209,7 +359,10 @@ function draw() {
 
 function drawNext() {
   const NB = 30;
+  const theme = THEMES[currentTheme];
   nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+  nextCtx.fillStyle = theme.boardBg;
+  nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
   const shape = next.shape;
   const offX = Math.floor((4 - shape[0].length) / 2);
   const offY = Math.floor((4 - shape.length) / 2);
@@ -301,4 +454,9 @@ document.addEventListener('keydown', e => {
 
 restartBtn.addEventListener('click', init);
 
+if (themeSelect) {
+  themeSelect.addEventListener('change', e => applyTheme(e.target.value));
+}
+
+applyTheme(loadTheme());
 init();
