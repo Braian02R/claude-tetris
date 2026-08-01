@@ -1,0 +1,140 @@
+name: Claude Issue Triage
+
+on:
+  issues:
+    types: [opened, edited]
+
+concurrency:
+  group: issue-triage-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  triage:
+    if: github.event.issue.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Sync labels from catalog
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          python3 - <<'PY'
+          import re, subprocess, sys
+
+          entries = []
+          entry = {}
+          with open(".github/labels.yml", encoding="utf-8") as f:
+              for line in f:
+                  line = line.rstrip("\n")
+                  if not line.strip() or line.strip().startswith("#"):
+                      continue
+                  m = re.match(r'^- name: "(.*)"$', line)
+                  if m:
+                      if entry:
+                          entries.append(entry)
+                      entry = {"name": m.group(1)}
+                      continue
+                  m = re.match(r'^\s*color: "(.*)"$', line)
+                  if m:
+                      entry["color"] = m.group(1)
+                      continue
+                  m = re.match(r'^\s*description: "(.*)"$', line)
+                  if m:
+                      entry["description"] = m.group(1)
+                      continue
+          if entry:
+              entries.append(entry)
+
+          if not entries:
+              print("No label entries parsed from .github/labels.yml", file=sys.stderr)
+              sys.exit(1)
+
+          for e in entries:
+              cmd = [
+                  "gh", "label", "create", e["name"],
+                  "--color", e["color"],
+                  "--description", e.get("description", ""),
+                  "--force",
+              ]
+              print("+", " ".join(cmd))
+              subprocess.run(cmd, check=True)
+          PY
+
+      - name: Run Claude Code triage
+        id: claude-triage
+        uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: '--allowed-tools "Bash(gh issue view:*),Bash(gh issue edit:*),Bash(gh issue comment:*),Bash(gh label list:*),Read,Grep,Glob"'
+          prompt: |
+            Eres un asistente de triage de issues para un juego de Tetris vanilla
+            (HTML5 Canvas + CSS + JavaScript ES6+, sin dependencias ni build step).
+            Lee `CLAUDE.md` en la raíz del repo para entender la arquitectura de
+            `game.js` (board, piezas, colisiones, wall kicks, game loop, scoring,
+            niveles, ghost piece) antes de analizar el issue.
+
+            El issue a analizar es el número ${{ github.event.issue.number }} en
+            el repositorio ${{ github.repository }}.
+
+            Pasos:
+            1. Obtén el issue con:
+               gh issue view ${{ github.event.issue.number }} --repo ${{ github.repository }} --json number,title,body,labels,comments
+            2. Obtén los labels disponibles con:
+               gh label list --repo ${{ github.repository }} --limit 100
+               Solo puedes usar labels que aparezcan en esa lista. Si ninguno encaja
+               bien para algún eje, omítelo en vez de inventar uno nuevo.
+            3. Lee el código relevante en el repo (game.js, index.html, style.css,
+               README.md) con Read/Grep/Glob para entender qué archivos y funciones
+               están implicados en el problema descrito.
+            4. Elige labels: exactamente 1 con prefijo "type: ", entre 1 y 2 con
+               prefijo "area: ", exactamente 1 con prefijo "priority: ", exactamente
+               1 con prefijo "complexity: ". Añade además "needs-info" si el issue
+               no tiene información suficiente para reproducir o diagnosticar el
+               problema.
+            5. Aplica los labels elegidos (reemplazando cualquier label previo de
+               triage que ya no aplique, pero sin tocar labels ajenos al catálogo)
+               con:
+               gh issue edit ${{ github.event.issue.number }} --repo ${{ github.repository }} --add-label "label1,label2,..."
+            6. Redacta un diagnóstico en **español**, en formato Markdown, que
+               empiece exactamente con la línea `<!-- claude-triage -->` (marcador
+               oculto, no lo expliques en el texto) seguida de:
+
+               ## 🔎 Diagnóstico automático
+
+               **Resumen:** una frase de qué reporta o pide el issue.
+               **Tipo / Área:** los labels elegidos.
+               **Archivos y funciones implicadas:** rutas tipo `game.js:nombreFuncion()`.
+               **Causa probable / análisis:** explicación técnica breve, basada en
+               el código real leído, no en suposiciones genéricas.
+               **Enfoque de solución propuesto:** pasos concretos y accionables,
+               sin proponer dependencias externas ni build step (el proyecto es
+               vanilla sin tooling).
+               **Criterios de aceptación:** lista verificable.
+               **Riesgos y efectos colaterales:** si los hay.
+               **Información faltante:** solo si aplica (p. ej. pasos de
+               reproducción, navegador, captura).
+
+               Máximo ~400 palabras. No modifiques ningún archivo del repositorio:
+               esta tarea es solo de análisis y etiquetado.
+
+            7. Antes de publicar, revisa si ya existe un comentario propio (de
+               este mismo triage) que comience con `<!-- claude-triage -->` usando
+               el JSON de comentarios obtenido en el paso 1. Si existe, actualízalo
+               con:
+               gh issue comment ${{ github.event.issue.number }} --repo ${{ github.repository }} --edit-last --body-file <archivo>
+               Si no existe, créalo con:
+               gh issue comment ${{ github.event.issue.number }} --repo ${{ github.repository }} --body-file <archivo>
+               Usa siempre --body-file (escribe el texto a un archivo temporal
+               primero) para evitar problemas de escape con comillas o saltos de
+               línea.
