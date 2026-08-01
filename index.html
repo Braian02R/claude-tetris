@@ -48,7 +48,30 @@
       <div class="overlay-box">
         <p id="overlay-title">GAME OVER</p>
         <p id="overlay-score"></p>
+
+        <div id="gameover-newscore" class="new-score hidden">
+          <p class="new-score-label">¡Nuevo récord! Ingresa tu nombre:</p>
+          <input id="name-input" type="text" maxlength="12" placeholder="Nombre" autocomplete="off" />
+          <button id="save-score-btn">Guardar</button>
+        </div>
+
+        <div id="gameover-scoreboard" class="scoreboard"></div>
+        <div id="gameover-stats" class="best-stats"></div>
+
         <button id="restart-btn">Reiniciar</button>
+        <button id="reset-scores-btn" class="reset-btn">Reiniciar records</button>
+      </div>
+    </div>
+
+    <div id="start-screen" class="overlay">
+      <div class="overlay-box">
+        <p id="start-title">TABLA DE RÉCORDS</p>
+
+        <div id="start-scoreboard" class="scoreboard"></div>
+        <div id="start-stats" class="best-stats"></div>
+
+        <button id="start-btn">Jugar</button>
+        <button id="reset-scores-start-btn" class="reset-btn">Reiniciar records</button>
       </div>
     </div>
   </div>

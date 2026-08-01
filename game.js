@@ -40,7 +40,139 @@ const overlayTitle = document.getElementById('overlay-title');
 const overlayScore = document.getElementById('overlay-score');
 const restartBtn = document.getElementById('restart-btn');
 
+const gameoverNewScore = document.getElementById('gameover-newscore');
+const nameInput = document.getElementById('name-input');
+const saveScoreBtn = document.getElementById('save-score-btn');
+const gameoverScoreboard = document.getElementById('gameover-scoreboard');
+const gameoverStats = document.getElementById('gameover-stats');
+const resetScoresBtn = document.getElementById('reset-scores-btn');
+
+const startScreen = document.getElementById('start-screen');
+const startScoreboard = document.getElementById('start-scoreboard');
+const startStats = document.getElementById('start-stats');
+const startBtn = document.getElementById('start-btn');
+const resetScoresStartBtn = document.getElementById('reset-scores-start-btn');
+
+const HIGHSCORES_KEY = 'tetris-highscores';
+const STATS_KEY = 'tetris-best-stats';
+
 let board, current, next, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
+let started = false;
+let combo = 0;
+let highScores = [];
+let bestStats = { bestCombo: 0, maxLines: 0 };
+
+function safeGetJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function safeSetJSON(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    // storage unavailable/quota exceeded — ignore, in-memory state still works
+  }
+}
+
+function loadHighScores() {
+  const data = safeGetJSON(HIGHSCORES_KEY, []);
+  if (!Array.isArray(data)) return [];
+  return data
+    .filter(e => e && typeof e.score === 'number')
+    .map(e => ({
+      name: typeof e.name === 'string' && e.name ? e.name.slice(0, 12) : 'AAA',
+      score: e.score,
+      lines: typeof e.lines === 'number' ? e.lines : 0,
+      level: typeof e.level === 'number' ? e.level : 1,
+      date: typeof e.date === 'string' ? e.date : '',
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+}
+
+function saveHighScores(list) {
+  safeSetJSON(HIGHSCORES_KEY, list);
+}
+
+function loadBestStats() {
+  const data = safeGetJSON(STATS_KEY, null);
+  if (!data || typeof data !== 'object') return { bestCombo: 0, maxLines: 0 };
+  return {
+    bestCombo: typeof data.bestCombo === 'number' ? data.bestCombo : 0,
+    maxLines: typeof data.maxLines === 'number' ? data.maxLines : 0,
+  };
+}
+
+function saveBestStats(stats) {
+  safeSetJSON(STATS_KEY, stats);
+}
+
+function qualifiesForHighScore(s) {
+  if (highScores.length < 5) return true;
+  return s > highScores[highScores.length - 1].score;
+}
+
+function addHighScore(name, s, l, lvl) {
+  const entry = {
+    name: (name || 'AAA').slice(0, 12),
+    score: s,
+    lines: l,
+    level: lvl,
+    date: new Date().toISOString().slice(0, 10),
+  };
+  highScores.push(entry);
+  highScores.sort((a, b) => b.score - a.score);
+  highScores = highScores.slice(0, 5);
+  saveHighScores(highScores);
+  return entry;
+}
+
+function resetHighScores() {
+  if (!confirm('¿Seguro que quieres borrar los récords y estadísticas guardadas?')) return;
+  highScores = [];
+  bestStats = { bestCombo: 0, maxLines: 0 };
+  saveHighScores(highScores);
+  saveBestStats(bestStats);
+  renderScoreboard(startScoreboard);
+  renderBestStats(startStats);
+  renderScoreboard(gameoverScoreboard);
+  renderBestStats(gameoverStats);
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+
+function renderScoreboard(el, highlightEntry) {
+  if (!highScores.length) {
+    el.innerHTML = '<p class="empty-scores">Sin puntuaciones aún</p>';
+    return;
+  }
+  el.innerHTML = highScores.map((e, i) => {
+    const isHighlight = highlightEntry === e;
+    return `<div class="scoreboard-row${isHighlight ? ' highlight' : ''}">` +
+      `<span class="rank">${i + 1}</span>` +
+      `<span class="name">${escapeHtml(e.name)}</span>` +
+      `<span class="score">${e.score.toLocaleString()}</span>` +
+      `<span class="meta">L${e.level} · ${e.lines}L</span>` +
+      `</div>`;
+  }).join('');
+}
+
+function renderBestStats(el) {
+  el.innerHTML =
+    `<div class="stats-row"><span class="label">MEJOR COMBO</span><span class="value">${bestStats.bestCombo}</span></div>` +
+    `<div class="stats-row"><span class="label">MÁS LÍNEAS</span><span class="value">${bestStats.maxLines}</span></div>`;
+}
 
 function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
@@ -110,6 +242,7 @@ function clearLines() {
     dropInterval = Math.max(100, 1000 - (level - 1) * 90);
     updateHUD();
   }
+  return cleared;
 }
 
 function ghostY() {
@@ -137,7 +270,20 @@ function softDrop() {
 
 function lockPiece() {
   merge();
-  clearLines();
+  const cleared = clearLines();
+  if (cleared > 0) {
+    combo++;
+    if (combo > bestStats.bestCombo) {
+      bestStats.bestCombo = combo;
+      saveBestStats(bestStats);
+    }
+    if (cleared > bestStats.maxLines) {
+      bestStats.maxLines = cleared;
+      saveBestStats(bestStats);
+    }
+  } else {
+    combo = 0;
+  }
   spawn();
 }
 
@@ -223,6 +369,31 @@ function endGame() {
   cancelAnimationFrame(animId);
   overlayTitle.textContent = 'GAME OVER';
   overlayScore.textContent = `Puntuación: ${score.toLocaleString()}`;
+
+  gameoverScoreboard.classList.remove('hidden');
+  gameoverStats.classList.remove('hidden');
+  resetScoresBtn.classList.remove('hidden');
+  renderScoreboard(gameoverScoreboard);
+  renderBestStats(gameoverStats);
+
+  if (qualifiesForHighScore(score)) {
+    gameoverNewScore.classList.remove('hidden');
+    nameInput.value = '';
+    const finalScore = score, finalLines = lines, finalLevel = level;
+    saveScoreBtn.onclick = () => {
+      const name = nameInput.value.trim().slice(0, 12) || 'AAA';
+      const entry = addHighScore(name, finalScore, finalLines, finalLevel);
+      gameoverNewScore.classList.add('hidden');
+      renderScoreboard(gameoverScoreboard, entry);
+      renderScoreboard(startScoreboard);
+    };
+    nameInput.onkeydown = e => {
+      if (e.code === 'Enter') saveScoreBtn.click();
+    };
+  } else {
+    gameoverNewScore.classList.add('hidden');
+  }
+
   overlay.classList.remove('hidden');
 }
 
@@ -236,6 +407,10 @@ function togglePause() {
     cancelAnimationFrame(animId);
     overlayTitle.textContent = 'PAUSA';
     overlayScore.textContent = '';
+    gameoverNewScore.classList.add('hidden');
+    gameoverScoreboard.classList.add('hidden');
+    gameoverStats.classList.add('hidden');
+    resetScoresBtn.classList.add('hidden');
     overlay.classList.remove('hidden');
   }
 }
@@ -257,12 +432,14 @@ function loop(ts) {
 }
 
 function init() {
+  started = true;
   board = createBoard();
   score = 0;
   lines = 0;
   level = 1;
   paused = false;
   gameOver = false;
+  combo = 0;
   dropInterval = 1000;
   dropAccum = 0;
   lastTime = performance.now();
@@ -270,11 +447,13 @@ function init() {
   spawn();
   updateHUD();
   overlay.classList.add('hidden');
+  startScreen.classList.add('hidden');
   cancelAnimationFrame(animId);
   animId = requestAnimationFrame(loop);
 }
 
 document.addEventListener('keydown', e => {
+  if (!started) return;
   if (e.code === 'KeyP') { togglePause(); return; }
   if (paused || gameOver) return;
   switch (e.code) {
@@ -300,5 +479,11 @@ document.addEventListener('keydown', e => {
 });
 
 restartBtn.addEventListener('click', init);
+startBtn.addEventListener('click', init);
+resetScoresBtn.addEventListener('click', resetHighScores);
+resetScoresStartBtn.addEventListener('click', resetHighScores);
 
-init();
+highScores = loadHighScores();
+bestStats = loadBestStats();
+renderScoreboard(startScoreboard);
+renderBestStats(startStats);
